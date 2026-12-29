@@ -1,4 +1,35 @@
-# speedtest-go
+# speedtest-go-container
+
+Multi-platform container fork of [showwin/speedtest-go](https://github.com/showwin/speedtest-go).
+Upstream Go module paths and the MIT license are preserved.
+
+**Image:** `ghcr.io/lowercase78/speedtest-go-container:latest`
+
+**Platforms:** `linux/amd64`, `linux/arm64`, `linux/arm/v7`
+
+```bash
+docker run --rm ghcr.io/lowercase78/speedtest-go-container:latest --json
+```
+
+GitHub Actions tests the Go code, builds all three architectures, publishes to
+GitHub Container Registry, and smoke-tests `--version` and `--help` on each
+architecture. Pushes to `master` update `latest`; every build also gets an
+immutable-source `sha-<full-commit>` tag. Version tags such as `v1.8.3` publish
+`1.8.3` and `1.8` image tags. For immutable deployments, pin the image digest.
+Pull requests build without publishing; **Actions → Container → Run workflow**
+can trigger a manual build. Publishing uses the repository's `GITHUB_TOKEN`;
+no Docker Hub credentials are needed.
+
+The minimal image contains a static binary, CA certificates, and the upstream
+license. It runs as UID/GID `65532:65532` and has **no shell**. CLI arguments go
+directly after the image name (do not repeat `speedtest-go`). ICMP ping or
+interface binding may need additional privileges; default HTTP mode does not.
+Only container packaging/CI are changed; upstream application code is unchanged.
+CI excludes four live-server integration tests to avoid bandwidth tests and
+external service dependencies. To run the complete upstream suite yourself:
+`go test ./...` (this contacts live servers and consumes bandwidth).
+
+## Upstream project
 **Full-featured Command Line Interface and pure [Go API](#go-api) to Test Internet Speed using [speedtest.net](http://www.speedtest.net/)**.
 
 You can speedtest 2x faster than [speedtest.net](http://www.speedtest.net/) with almost the same result. [See the experimental results](https://github.com/showwin/speedtest-go#summary-of-experimental-results).
@@ -31,63 +62,42 @@ If there are no compatible packages you want, please let me know on [Issue Track
 
 #### Docker Build
 
-To build a multi-architecture Docker image:
+Build and load for your local platform:
 
 ```bash
-# Check if you already have a builder instance
-docker buildx ls
+docker build -t speedtest-go-container:local .
+docker run --rm speedtest-go-container:local --version
+```
 
-# Only create a new builder if you don't have one
-# If the above command shows no builders or none are in use, run:
-docker buildx create --name mybuilder --use
+Build and push all supported platforms (requires a Buildx builder):
 
-# Build and push for multiple platforms
-docker buildx build --platform linux/amd64,linux/arm64,linux/arm/v7 -t yourusername/speedtest-go:latest --push .
+```bash
+docker buildx create --name speedtest-builder --use # only if needed
+docker buildx build --platform linux/amd64,linux/arm64,linux/arm/v7 \
+  -t ghcr.io/lowercase78/speedtest-go-container:latest --push .
 ```
 
 #### Running the Container
 
-##### Docker
-Run the container with default settings (interactive shell):
 ```bash
-docker run -it yourusername/speedtest-go:latest
+# Basic test
+docker run --rm ghcr.io/lowercase78/speedtest-go-container:latest
+
+# Select a server and output JSON
+docker run --rm ghcr.io/lowercase78/speedtest-go-container:latest --server 6691 --json
+
+# Multiple servers
+docker run --rm ghcr.io/lowercase78/speedtest-go-container:latest --server 6691 --server 6087 --json
+
+# Explicit location
+docker run --rm ghcr.io/lowercase78/speedtest-go-container:latest --location=60,-110
 ```
 
-Run a speedtest with specific arguments:
-```bash
-# Run a basic speedtest
-docker run yourusername/speedtest-go:latest speedtest-go
-
-# Run with specific server
-docker run yourusername/speedtest-go:latest speedtest-go --server 6691
-
-# Run with multiple servers and JSON output
-docker run yourusername/speedtest-go:latest speedtest-go --server 6691 --server 6087 --json
-
-# Run with custom location
-docker run yourusername/speedtest-go:latest speedtest-go --location=60,-110
-```
+Docker selects the correct architecture automatically. On Linux, optionally use
+`--network host` to measure the host network without Docker bridge overhead.
+A test measures the network of the machine running the container.
 
 ##### Kubernetes
-Here's an example Kubernetes pod specification that runs a speedtest:
-
-```yaml
-apiVersion: v1
-kind: Pod
-metadata:
-  name: speedtest
-spec:
-  containers:
-  - name: speedtest
-    image: yourusername/speedtest-go:latest
-    # Base command to run bash
-    command: ["speedtest-go"]
-    # Or run with specific arguments
-    # args: ["--server", "6691", "--json"]
-  restartPolicy: Never
-```
-
-For a more complete deployment, you might want to use a CronJob to run periodic speedtests:
 
 ```yaml
 apiVersion: batch/v1
@@ -95,17 +105,24 @@ kind: CronJob
 metadata:
   name: speedtest
 spec:
-  schedule: "0 */6 * * *"  # Run every 6 hours
+  schedule: "0 */6 * * *"
+  concurrencyPolicy: Forbid
   jobTemplate:
     spec:
       template:
         spec:
+          restartPolicy: Never
           containers:
-          - name: speedtest
-            image: yourusername/speedtest-go:latest
-            command: ["speedtest-go"]
-            args: ["--json"]
-          restartPolicy: OnFailure
+            - name: speedtest
+              image: ghcr.io/lowercase78/speedtest-go-container:latest
+              args: ["--json"]
+              securityContext:
+                runAsNonRoot: true
+                runAsUser: 65532
+                allowPrivilegeEscalation: false
+                readOnlyRootFilesystem: true
+                capabilities:
+                  drop: ["ALL"]
 ```
 
 ### Usage

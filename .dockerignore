@@ -1,0 +1,11 @@
+.git
+.github
+work
+outputs
+dist
+.gocache
+.idea
+.run
+*.exe
+*.test
+*.prof
